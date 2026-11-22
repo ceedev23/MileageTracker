@@ -123,7 +123,6 @@ data class ReportExportUiState(
 
 class MileageViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AppDatabase.getDatabase(application)
-    val odometerReadings = database.odometerReadingDao().observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val vehicleExpenses = database.vehicleExpenseDao().observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val repository: TripRepository
     private val gasReceiptRepository: GasReceiptRepository
@@ -135,6 +134,7 @@ class MileageViewModel(application: Application) : AndroidViewModel(application)
     val supabaseSyncManager: SupabaseSyncManager
     val supabaseSyncState: StateFlow<SupabaseSyncState>
 
+    val odometerReadings: StateFlow<List<com.example.data.OdometerReadingEntity>>
     val trips: StateFlow<List<TripEntity>>
     val receipts: StateFlow<List<GasReceiptEntity>>
     val totalGasExpenses: StateFlow<Double?>
@@ -434,9 +434,11 @@ class MileageViewModel(application: Application) : AndroidViewModel(application)
                 val dao = database.odometerReadingDao()
                 val prefs = application.getSharedPreferences("odometer_history_migration", Context.MODE_PRIVATE)
                 if (!prefs.getBoolean("done", false)) {
-                    if (old.odometerKm != null && old.odometerAt > 0 && dao.latest(old.vehicleName) == null) {
+                    val owner = supabaseConfig.getSession()?.user?.id
+                    if (old.odometerKm != null && old.odometerAt > 0 && dao.latest(old.vehicleName, owner) == null) {
                         dao.insert(com.example.data.OdometerReadingEntity(vehicle = old.vehicleName, recordedAt = old.odometerAt,
-                            readingKm = old.odometerKm, source = old.odometerSource))
+                            readingKm = old.odometerKm, source = old.odometerSource,
+                            sync = com.example.data.SyncRevision(syncOwner = owner)))
                     }
                     prefs.edit().putBoolean("done", true).commit()
                 }
@@ -448,12 +450,16 @@ class MileageViewModel(application: Application) : AndroidViewModel(application)
             receiptRepository = gasReceiptRepository,
             supabaseClient = supabaseClient,
             scope = viewModelScope,
-            photos = receiptPhotoBackup
+            photos = receiptPhotoBackup,
+            odometerReadings = database.odometerReadingDao()
         )
         supabaseSyncState = supabaseSyncManager.syncState
         TrackingManager.onTripSavedCallback = { supabaseSyncManager.triggerSync() }
 
         val owners = supabaseConfig.sessionFlow.map { it?.user?.id }.distinctUntilChanged()
+        odometerReadings = owners.flatMapLatest { database.odometerReadingDao().observe(it) }.stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+        )
         trips = owners.flatMapLatest { database.tripDao().visibleTrips(it) }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -693,8 +699,9 @@ class MileageViewModel(application: Application) : AndroidViewModel(application)
     fun deleteOdometerReading(id: Long, onResult: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
             onResult(runCatching {
-                val reading = database.odometerReadingDao().find(id) ?: return@runCatching
-                database.odometerReadingDao().delete(id)
+                val owner = supabaseConfig.getSession()?.user?.id
+                val reading = database.odometerReadingDao().delete(id, owner) ?: return@runCatching
+                supabaseSyncManager.triggerSync()
                 reading.photoPath?.let { withContext(Dispatchers.IO) { com.example.service.OdometerPhotoStore.delete(getApplication(), it) } }
                 Unit
             })
@@ -717,15 +724,18 @@ class MileageViewModel(application: Application) : AndroidViewModel(application)
                 }
                 database.withTransaction {
                     val dao = database.odometerReadingDao()
-                    val previous = dao.latest(vehicle)
+                    val owner = supabaseConfig.getSession()?.user?.id
+                    val previous = dao.latest(vehicle, owner)
                     require(previous == null || cleanKm >= previous.readingKm) { "Reading is below the last reading for this vehicle. Check the vehicle and units." }
                     // Odometer evidence verifies total vehicle use; it must never create
                     // a trip without a separately documented journey and purpose.
                     require(!logTrip) { "Add missing journeys from Trips with their date, destination and purpose." }
                     val now = System.currentTimeMillis()
                     dao.insert(com.example.data.OdometerReadingEntity(vehicle = vehicle, recordedAt = now,
-                        readingKm = cleanKm, source = cleanSource, photoPath = photoPath, photoReviewed = photoReviewed))
+                        readingKm = cleanKm, source = cleanSource, photoPath = photoPath, photoReviewed = photoReviewed,
+                        sync = com.example.data.SyncRevision(syncOwner = owner)))
                 }
+                supabaseSyncManager.triggerSync()
                 settingsManager.setOdometer(cleanKm, cleanSource)
             }
             onResult(result)

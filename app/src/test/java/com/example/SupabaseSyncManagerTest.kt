@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppDatabase
 import com.example.data.GasReceiptEntity
 import com.example.data.GasReceiptRepository
+import com.example.data.OdometerReadingEntity
 import com.example.data.SyncRevision
 import com.example.data.TripEntity
 import com.example.data.TripRepository
@@ -53,6 +54,7 @@ class SupabaseSyncManagerTest {
     private data class Device(val db: AppDatabase, val sync: SupabaseSyncManager, val scope: CoroutineScope) {
         val trips get() = db.tripDao()
         val receipts get() = db.gasReceiptDao()
+        val readings get() = db.odometerReadingDao()
         suspend fun synchronize() = assertEquals(SyncStatus.SUCCESS, sync.syncAll().status)
     }
 
@@ -67,7 +69,7 @@ class SupabaseSyncManagerTest {
         val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         return Device(db, SupabaseSyncManager(TripRepository(db.tripDao()), GasReceiptRepository(db.gasReceiptDao()),
-            SupabaseClient(config, cloud.http), scope), scope).also(devices::add)
+            SupabaseClient(config, cloud.http), scope, odometerReadings = db.odometerReadingDao()), scope).also(devices::add)
     }
 
     @After fun closeDevices() = runBlocking {
@@ -248,6 +250,38 @@ class SupabaseSyncManagerTest {
         cloud.seed("trips", SupabaseTripDto.fromTripEntity(invalid, owner).toJsonObject())
         assertEquals(SyncStatus.ERROR, d.sync.syncAll().status)
         assertTrue(d.trips.getAllTripsList().isEmpty())
+    }
+
+    @Test fun `saved odometer readings rebuild the gap on a second device and sync deletions`() = runBlocking {
+        val first = device()
+        val second = device()
+        val unrelated = device(other)
+        val startId = first.readings.insert(OdometerReadingEntity(
+            vehicle = "Work car", recordedAt = 500, readingKm = 100.0, source = "camera",
+            photoPath = "local.jpg", photoReviewed = true, sync = SyncRevision(syncId = null)
+        ))
+        first.readings.insert(OdometerReadingEntity(
+            vehicle = "Work car", recordedAt = 2_500, readingKm = 130.0, source = "manual"
+        ))
+        first.trips.insertTrip(trip().copy(vehicle = "Work car"))
+
+        first.synchronize()
+        second.synchronize()
+        second.synchronize()
+        unrelated.synchronize()
+        val readings = second.readings.observe(owner).first().sortedBy { it.recordedAt }
+        assertEquals(listOf(100.0, 130.0), readings.map { it.readingKm })
+        assertTrue(readings.all { it.vehicle == "Work car" && it.photoPath == null && !it.photoReviewed })
+        assertEquals("local.jpg", first.readings.find(startId, owner)?.photoPath)
+        val recordedKm = second.trips.getAllTripsList().sumOf { it.distanceKm }
+        assertEquals(25.0, readings.last().readingKm - readings.first().readingKm - recordedKm, 0.0)
+        assertTrue(unrelated.readings.observe(other).first().isEmpty())
+        assertTrue(second.readings.observe(other).first().isEmpty())
+
+        first.readings.delete(startId, owner)
+        first.synchronize()
+        second.synchronize()
+        assertEquals(listOf(130.0), second.readings.observe(owner).first().map { it.readingKm })
     }
 
     private class Cloud {

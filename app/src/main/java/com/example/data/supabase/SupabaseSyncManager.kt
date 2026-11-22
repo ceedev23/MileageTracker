@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.data.GasReceiptEntity
 import com.example.data.GasReceiptRepository
 import com.example.data.InputCheck
+import com.example.data.OdometerReadingDao
 import com.example.data.TripEntity
 import com.example.data.TripRepository
 import kotlinx.coroutines.CancellationException
@@ -25,7 +26,8 @@ class SupabaseSyncManager(
     private val receiptRepository: GasReceiptRepository,
     val supabaseClient: SupabaseClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val photos: ReceiptPhotoBackup? = null
+    private val photos: ReceiptPhotoBackup? = null,
+    private val odometerReadings: OdometerReadingDao? = null
 ) {
     private val trips = tripRepository.tripDao
     private val receipts = receiptRepository.dao
@@ -157,6 +159,7 @@ class SupabaseSyncManager(
             receipts.mergeDownloaded(validReceipts.map { receipt ->
                 receipt.copy(tripId = liveTripIds[receipt.tripSyncId])
             })
+            odometerReadings?.let { syncOdometerReadings(it, owner) }
             return publish(SupabaseSyncState(
                 status = SyncStatus.SUCCESS,
                 lastSyncTime = System.currentTimeMillis(),
@@ -173,6 +176,22 @@ class SupabaseSyncManager(
                 SyncStatus.ERROR, lastSyncTime = previous, message = "Cloud sync did not finish. Try syncing again."
             ))
         }
+    }
+
+    private suspend fun syncOdometerReadings(dao: OdometerReadingDao, owner: String) {
+        val cloudReadings = supabaseClient.fetchOdometerReadings(owner).getOrThrow()
+        val revisions = cloudReadings.associate { it.reading.sync.syncId to it.reading.sync }
+        require(cloudReadings.all { it.userId == owner })
+        checkAccount(owner)
+        for (reading in dao.prepareSync(owner)) {
+            val remote = revisions[reading.sync.syncId]
+            if (remote == null || reading.sync > remote) {
+                supabaseClient.upsertOdometerReading(SupabaseOdometerReadingDto(owner, reading)).getOrThrow()
+            }
+        }
+        val downloaded = supabaseClient.fetchOdometerReadings(owner).getOrThrow()
+        checkAccount(owner)
+        dao.mergeDownloaded(downloaded.map { it.reading }, owner)
     }
 
     private suspend fun fetchTrips(owner: String): List<SupabaseTripDto> =

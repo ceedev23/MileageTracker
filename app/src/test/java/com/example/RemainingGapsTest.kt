@@ -128,7 +128,7 @@ class RemainingGapsTest {
         val name = "migration-v4-${java.util.UUID.randomUUID()}.db"
         createLegacyMileageDatabase(context, name, version = 4)
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_4_5).build()
+            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).build()
         try {
             val trip = db.tripDao().getTripById(5)!!
             val receipt = db.gasReceiptDao().getReceiptById(6)!!
@@ -140,6 +140,11 @@ class RemainingGapsTest {
             assertNull(receipt.sync.syncId)
             assertFalse(trip.sync.syncDeleted)
             assertFalse(receipt.sync.syncDeleted)
+            val reading = db.odometerReadingDao().find(1)!!
+            assertEquals(100.0, reading.readingKm, 0.0)
+            assertEquals("local.jpg", reading.photoPath)
+            assertTrue(reading.photoReviewed)
+            assertNull(reading.sync.syncId)
         } finally {
             db.close()
             context.deleteDatabase(name)
@@ -167,7 +172,10 @@ internal fun createLegacyMileageDatabase(context: android.content.Context, name:
                         paymentMethod TEXT, rawExtraction TEXT, tripId INTEGER
                     )""")
                     if (version >= 3) AppDatabase.MIGRATION_2_3.migrate(db)
-                    if (version >= 4) AppDatabase.MIGRATION_3_4.migrate(db)
+                    if (version >= 4) {
+                        AppDatabase.MIGRATION_3_4.migrate(db)
+                        db.execSQL("INSERT INTO odometer_readings(vehicle,recordedAt,readingKm,source,photoPath,photoReviewed) VALUES (\'Work car\',500,100,\'camera\',\'local.jpg\',1)")
+                    }
                     db.execSQL("INSERT INTO trips(id,startDate,endDate,distanceKm,type,pathJson) VALUES(5,1,2,7,'Business','[]')")
                     db.execSQL("INSERT INTO gas_receipts(id,timestamp,imagePath,merchant,totalAmount,currency,unit,tripId) VALUES(6,3,'','Shell',8,'CAD','L',5)")
                 }

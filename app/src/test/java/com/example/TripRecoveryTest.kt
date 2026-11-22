@@ -156,7 +156,7 @@ class TripRecoveryTest {
         try {
             createLegacyMileageDatabase(context, name, version = 2)
             val after = Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5).build()
+                .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).build()
             try {
                 assertEquals(7.0, after.tripDao().getTripById(5)!!.distanceKm, 0.00001)
                 assertNull(after.tripRecoveryDao().find("not-imported"))

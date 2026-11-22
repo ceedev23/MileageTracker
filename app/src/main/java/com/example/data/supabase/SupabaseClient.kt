@@ -384,6 +384,9 @@ class SupabaseClient(
     suspend fun fetchReceipts(owner: String? = null): Result<List<SupabaseReceiptDto>> =
         fetchVersioned("gas_receipts", owner, SupabaseReceiptDto::fromJsonObject)
 
+    suspend fun fetchOdometerReadings(owner: String): Result<List<SupabaseOdometerReadingDto>> =
+        fetchVersioned("odometer_readings", owner, SupabaseOdometerReadingDto::fromJsonObject)
+
     private suspend fun <T> fetchVersioned(
         table: String, owner: String?, decode: (JSONObject) -> T
     ): Result<List<T>> = withContext(Dispatchers.IO) {
@@ -423,6 +426,9 @@ class SupabaseClient(
 
     suspend fun upsertReceipt(receipt: SupabaseReceiptDto): Result<Unit> =
         writeVersioned("gas_receipts", receipt.userId, receipt.toJsonObject(includeLegacyId = false))
+
+    suspend fun upsertOdometerReading(reading: SupabaseOdometerReadingDto): Result<Unit> =
+        writeVersioned("odometer_readings", reading.userId, reading.toJsonObject())
 
     private suspend fun writeVersioned(table: String, owner: String?, json: JSONObject): Result<Unit> =
         withContext(Dispatchers.IO) {

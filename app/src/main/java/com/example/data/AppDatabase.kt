@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.supabase.SupabaseConfig
 
-@Database(entities = [TripEntity::class, GasReceiptEntity::class, TripRecoveryEntity::class, OdometerReadingEntity::class, VehicleExpenseEntity::class], version = 5, exportSchema = false)
+@Database(entities = [TripEntity::class, GasReceiptEntity::class, TripRecoveryEntity::class, OdometerReadingEntity::class, VehicleExpenseEntity::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun odometerReadingDao(): OdometerReadingDao
     abstract fun vehicleExpenseDao(): VehicleExpenseDao
@@ -29,6 +29,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
         val MIGRATION_4_5 = syncIdentityMigration(null)
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE odometer_readings ADD COLUMN syncId TEXT")
+                db.execSQL("ALTER TABLE odometer_readings ADD COLUMN syncOwner TEXT")
+                db.execSQL("ALTER TABLE odometer_readings ADD COLUMN syncUpdatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE odometer_readings ADD COLUMN syncChangeId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE odometer_readings ADD COLUMN syncDeleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE UNIQUE INDEX index_odometer_readings_syncId ON odometer_readings(syncId)")
+            }
+        }
 
         private fun syncIdentityMigration(owner: String?): Migration = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -56,7 +67,8 @@ abstract class AppDatabase : RoomDatabase() {
                 ).addMigrations(
                     MIGRATION_2_3,
                     MIGRATION_3_4,
-                    syncIdentityMigration(SupabaseConfig(context).getSession()?.user?.id)
+                    syncIdentityMigration(SupabaseConfig(context).getSession()?.user?.id),
+                    MIGRATION_5_6
                 ).fallbackToDestructiveMigration(false).build()
                 INSTANCE = instance
                 instance
