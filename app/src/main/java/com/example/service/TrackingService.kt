@@ -130,7 +130,8 @@ class TrackingService : Service() {
                     val speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
                     val locTime = location.time
                     val timestamp = if (locTime > 0 && kotlin.math.abs(now - locTime) < 30_000L) locTime else now
-                    val point = LatLngPoint(location.latitude, location.longitude, timestamp, speedKmh)
+                    val point = LatLngPoint(location.latitude, location.longitude, timestamp, speedKmh,
+                        if (location.hasAccuracy()) location.accuracy else Float.POSITIVE_INFINITY)
                     // Every delivered point still reaches the detector, regardless of notification cadence.
                     TrackingManager.processGpsPoint(point)
                     lastPoint = point

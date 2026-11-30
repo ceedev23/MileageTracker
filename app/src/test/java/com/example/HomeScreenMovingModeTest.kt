@@ -53,6 +53,25 @@ class HomeScreenMovingModeTest {
         TrackingManager.resetForTesting()
     }
 
+    // AI draft: human reviewer/date pending.
+    @Test fun completedTripClassifiesOnFirstTap() {
+        val dao = AppDatabase.getDatabase(app).tripDao()
+        val draft = TripEntity(startDate = 1000L, endDate = 61000L, distanceKm = 1.2,
+            type = null, startAddress = "Origin", endAddress = "Destination")
+        val saved = draft.copy(id = runBlocking { dao.insertTrip(draft) })
+        viewModel.continueAsGuest()
+        composeTestRule.setContent { MileageTrackerApp(viewModel) }
+        composeTestRule.runOnIdle { TrackingManager.onTripSavedCallback?.invoke(saved) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("end_trip_bottom_sheet").assertExists()
+        composeTestRule.onNodeWithTag("end_trip_business_button").performClick()
+        composeTestRule.waitUntil(5000) {
+            runBlocking { dao.getTripById(saved.id)?.type == "Business" }
+        }
+        composeTestRule.onNodeWithTag("end_trip_bottom_sheet").assertDoesNotExist()
+        org.junit.Assert.assertNull(viewModel.justCompletedTrip.value)
+    }
+
     @Test
     fun testIdleHomeScreenShowsStandardDashboard() {
         composeTestRule.setContent {

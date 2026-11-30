@@ -133,6 +133,23 @@ fun MileageTrackerApp(viewModel: MileageViewModel) {
   val trackingState by viewModel.trackingState.collectAsState()
   val scanState by viewModel.receiptScanState.collectAsState()
 
+  // Recheck after returning from Android permission settings.
+  val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+  fun hasBackgroundLocation(): Boolean =
+    android.os.Build.VERSION.SDK_INT < 29 ||
+      androidx.core.content.ContextCompat.checkSelfPermission(context,
+        android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+  var backgroundLocationGranted by remember { mutableStateOf(hasBackgroundLocation()) }
+  androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
+    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+      if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME)
+        backgroundLocationGranted = hasBackgroundLocation()
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
   val unclassifiedCount = trips.count { it.type == null }
 
   var showQuickActionsSheet by remember { mutableStateOf(false) }
@@ -174,6 +191,23 @@ fun MileageTrackerApp(viewModel: MileageViewModel) {
       WindowInsets(0, 0, 0, 0)
     } else {
       ScaffoldDefaults.contentWindowInsets
+    },
+    topBar = {
+      if (settings.autoDetect && !backgroundLocationGranted) {
+        Surface(color = Color(0xFFFEF3C7)) {
+          Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text("Auto-detect needs background location. Choose Allow all the time in permissions.",
+              color = Color(0xFF92400E))
+            Text("After a force stop, open VoomLogs manually to restart tracking.",
+              color = Color(0xFF92400E))
+            androidx.compose.material3.TextButton(onClick = {
+              context.startActivity(android.content.Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:${context.packageName}")))
+            }) { Text("Open permission settings") }
+          }
+        }
+      }
     },
     bottomBar = {
       if (!showLiveDrive) {
@@ -334,6 +368,17 @@ fun MileageTrackerApp(viewModel: MileageViewModel) {
         AppTab.SETTINGS -> SettingsScreen(viewModel = viewModel)
       }
     }
+  }
+
+  // AI draft: human reviewer/date pending.
+  val completedTrip by viewModel.justCompletedTrip.collectAsState()
+  completedTrip?.let { trip ->
+    com.example.ui.components.EndTripBottomSheet(
+      trip = trip,
+      isMiles = settings.unit == "mi",
+      onClassify = viewModel::classifyTrip,
+      onDismiss = viewModel::dismissJustCompletedTrip
+    )
   }
 
   // Quick Action Sheet opened by the Central Plus Circle Button

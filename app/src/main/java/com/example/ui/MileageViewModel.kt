@@ -454,7 +454,11 @@ class MileageViewModel(application: Application) : AndroidViewModel(application)
             odometerReadings = database.odometerReadingDao()
         )
         supabaseSyncState = supabaseSyncManager.syncState
-        TrackingManager.onTripSavedCallback = { supabaseSyncManager.triggerSync() }
+        // AI draft: human reviewer/date pending. Use the persisted trip id for first-tap classification.
+        TrackingManager.onTripSavedCallback = { saved ->
+            if (saved.type.isNullOrEmpty() || saved.type == "Unclassified") showCompletedTrip(saved)
+            supabaseSyncManager.triggerSync()
+        }
 
         val owners = supabaseConfig.sessionFlow.map { it?.user?.id }.distinctUntilChanged()
         odometerReadings = owners.flatMapLatest { database.odometerReadingDao().observe(it) }.stateIn(

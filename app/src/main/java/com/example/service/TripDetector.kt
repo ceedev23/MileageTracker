@@ -27,6 +27,9 @@ class TripDetector(
 ) {
     companion object {
         const val SPEED_THRESHOLD_KMH = 5.0f
+        // AI draft: human reviewer/date pending.
+        const val MAX_ACCURACY_METRES = 50f
+        const val STOP_SPEED_KMH = 2f // Keep slow driving distinct from a stop.
         const val MIN_TRIP_KM = 0.25
         const val WARMUP_MS = 25_000L // 25 seconds of continuous movement
         const val WARMUP_ABORT_MS = 15_000L // pause this long during warmup and it was not a drive
@@ -54,6 +57,12 @@ class TripDetector(
         if (point.speedKmh > 0f) point.speedKmh else estimateSpeed(point)
 
     fun processPoint(point: LatLngPoint) {
+        if (!point.accuracyMetres.isFinite() || point.accuracyMetres !in 0f..MAX_ACCURACY_METRES ||
+            !point.latitude.isFinite() || point.latitude !in -90.0..90.0 ||
+            !point.longitude.isFinite() || point.longitude !in -180.0..180.0) return
+        val anchor = currentTrip?.lastPoint ?: lastIdlePoint
+        if (anchor != null && (point.timestamp <= anchor.timestamp ||
+            haversineDistanceKm(anchor.latitude, anchor.longitude, point.latitude, point.longitude) > 3.0)) return
         rememberPoint(point)
         val speedKmh = effectiveSpeedKmh(point)
         val now = point.timestamp
@@ -92,7 +101,7 @@ class TripDetector(
                     return
                 }
 
-                if (speedKmh <= SPEED_THRESHOLD_KMH) {
+                if (speedKmh <= STOP_SPEED_KMH) {
                     // Pulling out of a spot often reports one slow fix; only cancel after a real pause.
                     if (stoppedSince == null) stoppedSince = now
                     if (now - (stoppedSince ?: now) >= WARMUP_ABORT_MS) {
@@ -119,7 +128,7 @@ class TripDetector(
                     onTripUpdated(trip)
 
                     val dwellMs = dwellMinutes * 60 * 1000L
-                    if (speedKmh <= SPEED_THRESHOLD_KMH) {
+                    if (speedKmh <= STOP_SPEED_KMH) {
                         if (stoppedSince == null) stoppedSince = now
                         if (now - (stoppedSince ?: now) >= dwellMs) {
                             endTrip()
@@ -195,7 +204,9 @@ class TripDetector(
         } else {
             trip.points.add(point)
         }
-        trip.lastPoint = point
+        // Keep the anchor across sub-5m fixes so slow driving still accumulates distance.
+        if (last == null || haversineDistanceKm(last.latitude, last.longitude,
+                point.latitude, point.longitude) >= 0.005) trip.lastPoint = point
         trip.endTime = point.timestamp
     }
 
