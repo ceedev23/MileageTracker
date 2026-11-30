@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
+    <!-- AI draft: human reviewer and review date pending; not approved for release. -->
+    <exclude domain="database" path="." />
     <exclude domain="file" path="receipts/" />
     <exclude domain="sharedpref" path="supabase_config_prefs.xml" />
+        <exclude domain="sharedpref" path="supabase_session_encrypted.xml" />
     <exclude domain="sharedpref" path="receipt_photo_backup.xml" />
 </full-backup-content>

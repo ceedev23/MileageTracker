@@ -2,6 +2,8 @@ package com.example.data.supabase
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.example.BuildConfig
 import com.example.data.InputCheck
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +13,30 @@ import kotlinx.coroutines.flow.asStateFlow
 class SupabaseConfig(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("supabase_config_prefs", Context.MODE_PRIVATE)
+
+    // AI draft: human reviewer/date pending. Never fall back to plaintext on a Keystore error.
+    private val sessionPrefs: SharedPreferences = EncryptedSharedPreferences.create(
+        context, "supabase_session_encrypted",
+        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
+
+    init {
+        val keys = listOf(KEY_ACCESS_TOKEN, KEY_REFRESH_TOKEN, KEY_USER_ID, KEY_USER_EMAIL, KEY_USER_NAME)
+        if (keys.any { prefs.contains(it) } || prefs.contains(KEY_EXPIRES_AT)) {
+            if (!sessionPrefs.contains(KEY_ACCESS_TOKEN)) {
+                val editor = sessionPrefs.edit()
+                keys.forEach { key -> prefs.getString(key, null)?.let { editor.putString(key, it) } }
+                editor.putLong(KEY_EXPIRES_AT, prefs.getLong(KEY_EXPIRES_AT, 0L))
+                check(editor.commit()) { "Cannot secure session storage" }
+            }
+            val editor = prefs.edit()
+            keys.forEach(editor::remove)
+            editor.remove(KEY_EXPIRES_AT)
+            check(editor.commit()) { "Cannot remove legacy session storage" }
+        }
+    }
 
     private val defaultUrl = try {
         BuildConfig.SUPABASE_URL.ifBlank { "https://gszhecjcksyxlptlmwok.supabase.co" }
@@ -66,12 +92,12 @@ class SupabaseConfig(context: Context) {
     }
 
     fun getSession(): SupabaseSession? {
-        val token = prefs.getString(KEY_ACCESS_TOKEN, null) ?: return null
-        val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, "") ?: ""
-        val userId = prefs.getString(KEY_USER_ID, null) ?: return null
-        val userEmail = prefs.getString(KEY_USER_EMAIL, "") ?: ""
-        val userName = prefs.getString(KEY_USER_NAME, null)
-        val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
+        val token = sessionPrefs.getString(KEY_ACCESS_TOKEN, null) ?: return null
+        val refreshToken = sessionPrefs.getString(KEY_REFRESH_TOKEN, "") ?: ""
+        val userId = sessionPrefs.getString(KEY_USER_ID, null) ?: return null
+        val userEmail = sessionPrefs.getString(KEY_USER_EMAIL, "") ?: ""
+        val userName = sessionPrefs.getString(KEY_USER_NAME, null)
+        val expiresAt = sessionPrefs.getLong(KEY_EXPIRES_AT, 0L)
 
         return SupabaseSession(
             accessToken = token,
@@ -82,26 +108,26 @@ class SupabaseConfig(context: Context) {
     }
 
     fun saveSession(session: SupabaseSession) {
-        prefs.edit()
+        sessionPrefs.edit()
             .putString(KEY_ACCESS_TOKEN, session.accessToken)
             .putString(KEY_REFRESH_TOKEN, session.refreshToken)
             .putString(KEY_USER_ID, session.user.id)
             .putString(KEY_USER_EMAIL, session.user.email)
             .putString(KEY_USER_NAME, session.user.name)
             .putLong(KEY_EXPIRES_AT, session.expiresAt)
-            .apply()
+            .commit().also { check(it) { "Cannot persist secure session" } }
         _sessionFlow.value = session
     }
 
     fun clearSession() {
-        prefs.edit()
+        sessionPrefs.edit()
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_USER_ID)
             .remove(KEY_USER_EMAIL)
             .remove(KEY_USER_NAME)
             .remove(KEY_EXPIRES_AT)
-            .apply()
+            .commit().also { check(it) { "Cannot persist secure session" } }
         _sessionFlow.value = null
     }
 
