@@ -2,8 +2,6 @@ package com.example.data.supabase
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import com.example.BuildConfig
 import com.example.data.InputCheck
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,12 +13,7 @@ class SupabaseConfig(context: Context) {
         context.getSharedPreferences("supabase_config_prefs", Context.MODE_PRIVATE)
 
     // AI draft: human reviewer/date pending. Never fall back to plaintext on a Keystore error.
-    private val sessionPrefs: SharedPreferences = EncryptedSharedPreferences.create(
-        context, "supabase_session_encrypted",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+    private val sessionPrefs: SharedPreferences = SecureSessionPreferences.create(context)
 
     init {
         val keys = listOf(KEY_ACCESS_TOKEN, KEY_REFRESH_TOKEN, KEY_USER_ID, KEY_USER_EMAIL, KEY_USER_NAME)
@@ -129,6 +122,46 @@ class SupabaseConfig(context: Context) {
             .remove(KEY_EXPIRES_AT)
             .commit().also { check(it) { "Cannot persist secure session" } }
         _sessionFlow.value = null
+    }
+
+    // Revocation credentials stay encrypted and are never exposed as the active session.
+    @Synchronized
+    fun queueLogoutAndClearSession() {
+        val session = getSession()
+        val editor = sessionPrefs.edit()
+        if (session != null) {
+            val pending = pendingLogouts()
+            val item = org.json.JSONObject()
+                .put("id", java.util.UUID.randomUUID().toString())
+                .put("url", getUrl()).put("key", getAnonKey())
+                .put("access", session.accessToken).put("refresh", session.refreshToken)
+            pending.put(item)
+            editor.putString("pending_logouts", pending.toString())
+        }
+        listOf(KEY_ACCESS_TOKEN, KEY_REFRESH_TOKEN, KEY_USER_ID, KEY_USER_EMAIL, KEY_USER_NAME,
+            KEY_EXPIRES_AT).forEach(editor::remove)
+        check(editor.commit()) { "Cannot persist logout" }
+        _sessionFlow.value = null
+    }
+
+    @Synchronized
+    fun pendingLogouts(): org.json.JSONArray =
+        org.json.JSONArray(sessionPrefs.getString("pending_logouts", "[]"))
+
+    @Synchronized
+    fun updatePendingLogout(id: String, access: String? = null, refresh: String? = null) {
+        val remaining = org.json.JSONArray()
+        val pending = pendingLogouts()
+        for (index in 0 until pending.length()) {
+            val item = pending.getJSONObject(index)
+            if (item.getString("id") != id) remaining.put(item)
+            else if (access != null) {
+                item.put("access", access)
+                if (refresh != null) item.put("refresh", refresh)
+                remaining.put(item)
+            }
+        }
+        check(sessionPrefs.edit().putString("pending_logouts", remaining.toString()).commit())
     }
 
     fun loginFailureCount(): Int = prefs.getInt(KEY_LOGIN_FAILURES, 0)

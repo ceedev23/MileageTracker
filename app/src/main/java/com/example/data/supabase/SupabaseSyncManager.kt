@@ -46,14 +46,16 @@ class SupabaseSyncManager(
     }
 
     fun triggerSync() {
-        if (supabaseClient.config.getSession() != null) changes.trySend(Unit)
+        changes.trySend(Unit)
     }
 
     suspend fun syncAll(): SupabaseSyncState = withContext(Dispatchers.IO) {
         syncMutex.withLock { syncAllLocked() }
     }
 
+    // AI draft: human reviewer/date pending.
     private suspend fun syncAllLocked(): SupabaseSyncState {
+        supabaseClient.retryPendingLogouts()
         if (!supabaseClient.config.isConfigured()) {
             return publish(SupabaseSyncState(SyncStatus.NOT_CONFIGURED, message = "Cloud backup isn't available."))
         }

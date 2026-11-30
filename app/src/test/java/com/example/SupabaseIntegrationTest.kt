@@ -48,8 +48,13 @@ class SupabaseIntegrationTest {
 
     @Test
     fun testDefaultSupabaseUrlMatchesProject() {
-        val url = config.getUrl()
-        assertEquals("https://gszhecjcksyxlptlmwok.supabase.co", url)
+        // AI draft: human reviewer/date pending. Build configuration overrides the fallback.
+        app.getSharedPreferences("supabase_config_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().remove("supabase_url").commit()
+        val expected = BuildConfig.SUPABASE_URL.ifBlank {
+            "https://gszhecjcksyxlptlmwok.supabase.co"
+        }
+        assertEquals(expected, config.getUrl())
     }
 
     @Test
@@ -350,6 +355,28 @@ class SupabaseIntegrationTest {
         val result = SupabaseClient(config, http).fetchTrips()
         assertTrue(result.isFailure)
         assertNull(config.getSession())
+    }
+
+    // AI draft: human reviewer/date pending.
+    @Test fun failedLogoutIsDurableAndRetriesWithoutRestoringSession() = runTest {
+        config.setAnonKey("eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.c2lnbmF0dXJlMTIzNDU2")
+        config.saveSession(SupabaseSession("logout-access", "logout-refresh",
+            SupabaseUser("logout-user", "test@example.invalid"), Long.MAX_VALUE))
+        val offline = OkHttpClient.Builder().addInterceptor { throw IOException("offline") }.build()
+        assertTrue(SupabaseClient(config, offline).signOut().isSuccess)
+        assertNull(config.getSession())
+        val reloaded = SupabaseConfig(app)
+        val id = reloaded.pendingLogouts().getJSONObject(0).getString("id")
+        assertTrue(reloaded.pendingLogouts().length() > 0)
+        val online = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals("Bearer logout-access", chain.request().header("Authorization"))
+            jsonResponse(chain.request(), 204, "")
+        }.build()
+        SupabaseClient(reloaded, online).retryPendingLogouts()
+        assertNull(reloaded.getSession())
+        assertFalse((0 until reloaded.pendingLogouts().length()).any {
+            reloaded.pendingLogouts().getJSONObject(it).getString("id") == id
+        })
     }
 
     private fun jsonResponse(request: Request, code: Int, body: String): Response {

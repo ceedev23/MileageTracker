@@ -363,19 +363,52 @@ class SupabaseClient(
     }
 
     suspend fun signOut(): Result<Boolean> = withContext(Dispatchers.IO) {
-        val session = config.getSession()
-        if (session != null && session.accessToken.isNotBlank() && config.isConfigured()) {
-            try {
-                val url = "${baseUrl()}/auth/v1/logout"
-                val requestBuilder = Request.Builder()
-                    .url(url)
-                    .post("{}".toRequestBody(jsonMediaType))
-                headers(session.accessToken).forEach { (k, v) -> requestBuilder.header(k, v) }
-                httpClient.newCall(requestBuilder.build()).execute().close()
-            } catch (_: Exception) {}
-        }
-        config.clearSession()
+        refreshMutex.withLock { config.queueLogoutAndClearSession() }
+        retryPendingLogouts()
         Result.success(true)
+    }
+
+    // AI draft: human reviewer/date pending. Retry only the captured old session/project.
+    private val logoutMutex = Mutex()
+    suspend fun retryPendingLogouts() = withContext(Dispatchers.IO) {
+        logoutMutex.withLock {
+            val pending = config.pendingLogouts()
+            for (index in 0 until pending.length()) {
+                val item = pending.getJSONObject(index)
+                val id = item.getString("id")
+                val url = item.getString("url").removeSuffix("/")
+                val key = item.getString("key")
+                fun logout(access: String): Int {
+                    val request = Request.Builder().url("$url/auth/v1/logout?scope=local")
+                        .header("apikey", key).header("Authorization", "Bearer $access")
+                        .post("{}".toRequestBody(jsonMediaType)).build()
+                    return httpClient.newCall(request).execute().use { it.code }
+                }
+                try {
+                    var code = logout(item.getString("access"))
+                    if (code == 401 || code == 403) {
+                        val refresh = item.getString("refresh")
+                        if (refresh.isBlank()) continue
+                        val request = Request.Builder().url("$url/auth/v1/token?grant_type=refresh_token")
+                            .header("apikey", key)
+                            .post(JSONObject().put("refresh_token", refresh).toString()
+                                .toRequestBody(jsonMediaType)).build()
+                        val tokens = httpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) null else JSONObject(response.body?.string().orEmpty())
+                        } ?: continue
+                        val access = tokens.getString("access_token")
+                        val rotated = tokens.optString("refresh_token").ifBlank { refresh }
+                        config.updatePendingLogout(id, access, rotated)
+                        code = logout(access)
+                    }
+                    if (code in 200..299) config.updatePendingLogout(id)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    Log.w(TAG, "session logout retry failed")
+                }
+            }
+        }
     }
 
     suspend fun fetchTrips(owner: String? = null): Result<List<SupabaseTripDto>> =

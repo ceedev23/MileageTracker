@@ -16,17 +16,17 @@ No production deployment is authorized by this document.
 ## Validation
 - git diff --check: passed.
 - :app:compileDebugKotlin completed with warnings (including requested security-crypto API deprecations).
-- Unit tests: failed (exit 1); Robolectric lacks Android Keystore support. Still unresolved.
+- Previous unit tests failed (exit 1) because Robolectric lacks Android Keystore support. Added a JVM-only storage shadow; targeted SupabaseIntegrationTest rerun is pending (shell-46). Real Android encryption remains verified separately by the device test.
 - SessionStorageTest: PASSED on connected Pixel 9 (Android 17), 2026-11-30; connectedDebugAndroidTest exit 0, shell-43. Verifies migration, removal of legacy session fields, absence of plaintext token canaries, and session clearing.
 - Test uses prefixed preference files to isolate it from the driver's actual session.
 - Two-device backup restore: not run.
-- Live Supabase RLS isolation: not run.
+- Live Supabase RLS isolation: blocked. Connected project is ACTIVE_HEALTHY, but read-only catalog query via connector failed with database password authentication error (28P01). No server schema or policy was changed.
 - Secret and dependency scans: not run.
 - PR: not created; gh CLI unavailable.
 - Human approval and deployment: none.
 
 ## Outstanding implementation
-- Durable server logout retry with refresh rotation and account isolation.
+- Durable logout retry implementation added; regression verification pending. Credentials and destination are captured in encrypted storage, active session is cleared atomically, retries run before sync, and rotated retry refresh tokens are persisted.
 - Local account deletion cleanup, background writer coordination, and restart recovery.
 - Runtime RLS verification and release isolation gate.
 - Additional automated tests and security scans.
