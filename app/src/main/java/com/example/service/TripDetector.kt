@@ -26,7 +26,8 @@ class TripDetector(
     private val onTripDiscarded: (ActiveTrip) -> Unit
 ) {
     companion object {
-        const val SPEED_THRESHOLD_KMH = 5.0f
+        // Walking is normally below this speed; use manual recording when a vehicle is moving more slowly.
+        const val SPEED_THRESHOLD_KMH = 10.0f
         // AI draft: human reviewer/date pending.
         const val MAX_ACCURACY_METRES = 50f
         const val STOP_SPEED_KMH = 2f // Keep slow driving distinct from a stop.

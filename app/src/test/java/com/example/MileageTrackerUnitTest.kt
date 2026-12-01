@@ -93,6 +93,24 @@ class MileageTrackerUnitTest {
   }
 
   @Test
+  fun `walking speed does not start automatic drive tracking`() {
+    val detector = TripDetector(
+      dwellMinutes = 5,
+      onTripStarted = {},
+      onTripUpdated = {},
+      onTripEnded = {},
+      onTripDiscarded = {}
+    )
+    val t0 = 1_700_000_000_000L
+    repeat(20) { i ->
+      detector.processPoint(LatLngPoint(37.77, -122.42, t0 + i * 3_000L, 6f))
+    }
+
+    assertEquals(DetectorState.IDLE, detector.state)
+    assertEquals(null, detector.currentTrip)
+  }
+
+  @Test
   fun `tracking is on only while moving and turns off after a real stop`() {
     assertTrue(movingAfter(false, DetectorState.IDLE, 12f, 0L))
     assertFalse(movingAfter(false, DetectorState.RECORDING, 0f, 0L))
